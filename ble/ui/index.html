@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quét quảng bá điểm danh</title>
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>AttCard</h1>
+  <p class="status" id="scan-status" role="status">Đang kết nối...</p>
+  <p class="note-demo" id="demo-badge" hidden>Dữ liệu mẫu, không phải từ board</p>
+  <div class="tools">
+    <label class="check"><input id="show-others" type="checkbox"> Hiện thiết bị khác</label>
+    <button type="button" id="btn-pause" aria-pressed="false" title="Phím Space">Tạm dừng</button>
+    <button type="button" id="btn-clear">Xóa danh sách</button>
+  </div>
+</header>
+
+<p class="alert" id="alert" role="alert" hidden></p>
+
+<main class="layout">
+  <div class="left">
+    <section class="roster" aria-label="Danh sách thiết bị">
+      <div class="table-wrap">
+        <table id="devices">
+          <caption class="sr-only">Thiết bị BLE đang nghe thấy. Bấm tiêu đề cột để sắp xếp. Phím mũi tên lên xuống chọn dòng, phím Space tạm dừng.</caption>
+          <thead>
+            <tr>
+              <th scope="col"><button type="button" data-sort="name">Thiết bị</button></th>
+              <th scope="col"><button type="button" data-sort="address">MAC</button></th>
+              <th scope="col" class="num"><button type="button" data-sort="rssi">RSSI (dBm)</button></th>
+              <th scope="col">UID cuối</th>
+              <th scope="col" class="num"><button type="button" data-sort="packets">Gói</button></th>
+              <th scope="col" class="num">Giờ RTC</th>
+              <th scope="col" class="num"><button type="button" data-sort="age">Gói cuối</button></th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="empty" hidden>
+        <p class="empty-title">Chưa thấy AttCard nào.</p>
+        <p>Bật board và đặt gần laptop. Gói đầu tiên đến sau tối đa một chu kỳ quảng bá (đặt trong app PC, mặc định 1000 ms).</p>
+      </div>
+    </section>
+
+    <figure class="wave-panel">
+      <figcaption>
+        <span class="w-title">Sóng theo thời gian</span>
+        <span class="seg" id="wave-metric" role="group" aria-label="Đại lượng vẽ">
+          <button type="button" data-metric="rssi" aria-pressed="true">RSSI</button>
+          <button type="button" data-metric="offset" aria-pressed="false">Độ lệch RTC</button>
+        </span>
+        <span class="seg" id="wave-win" role="group" aria-label="Khoảng thời gian hiển thị">
+          <button type="button" data-win="30" aria-pressed="false">30 giây</button>
+          <button type="button" data-win="60" aria-pressed="true">60 giây</button>
+          <button type="button" data-win="300" aria-pressed="false">5 phút</button>
+        </span>
+        <span class="w-read" id="wave-read"></span>
+      </figcaption>
+      <div class="wave-box"><svg id="wave" role="img" aria-label="Sóng theo thời gian của các thiết bị"></svg></div>
+    </figure>
+
+    <section class="history" aria-labelledby="hist-h">
+      <div class="hist-head">
+        <h3 id="hist-h">Phân tích dữ liệu đã lưu</h3>
+        <span class="seg" id="hist-mode" role="group" aria-label="Cách thống kê">
+          <button type="button" data-mode="uid" aria-pressed="true">Theo thẻ</button>
+          <button type="button" data-mode="hour" aria-pressed="false">Theo giờ trong ngày</button>
+        </span>
+        <span class="w-read" id="hist-read"></span>
+      </div>
+      <div class="hist-box"><svg id="hist" role="img" aria-label="Biểu đồ cột số gói đã lưu trong cơ sở dữ liệu"></svg></div>
+      <ul class="hist-dev" id="hist-dev"></ul>
+    </section>
+  </div>
+
+  <aside class="detail" id="detail" aria-labelledby="d-name">
+    <div class="d-head">
+      <h2 id="d-name">Chọn một thiết bị</h2>
+      <p class="d-mac" id="d-mac"></p>
+    </div>
+
+    <div class="hero">
+      <p class="hero-val" id="d-time">--:--:--</p>
+      <p class="hero-sub" id="d-date">&nbsp;</p>
+      <p class="hero-age" id="d-hero-age">&nbsp;</p>
+    </div>
+
+    <section class="dump-block" aria-labelledby="dump-h">
+      <h3 id="dump-h">Gói quảng bá, hex</h3>
+      <div class="dump-scroll"><div class="dump" id="d-dump" role="img" aria-label="Hex dump của manufacturer data"></div></div>
+      <p class="dump-note" id="d-dump-note"></p>
+    </section>
+
+    <section class="stats" aria-labelledby="stats-h">
+      <h3 id="stats-h">Phân tích</h3>
+      <div class="stat-lines" id="d-stats"></div>
+    </section>
+
+    <section class="log" aria-labelledby="log-h">
+      <h3 id="log-h">Gói nhận gần nhất</h3>
+      <div class="log-scroll">
+        <table class="log-table">
+          <thead><tr><th scope="col">Lúc nhận</th><th scope="col" class="num">RSSI</th><th scope="col">UID</th><th scope="col" class="num">Giờ RTC</th><th scope="col" class="num">Seq</th></tr></thead>
+          <tbody id="d-log"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </aside>
+</main>
+
+<script src="app.js"></script>
+<script src="history.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+*.exe
+sqlite/sqlite3.o
+*.db
+selftest.txt
+__pycache__/

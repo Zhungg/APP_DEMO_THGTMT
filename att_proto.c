@@ -136,6 +136,9 @@ bool att_cfg_validate(const att_cfg_t *c)
   if (c->period_s < ATT_PERIOD_MIN_S || c->period_s > ATT_PERIOD_MAX_S) {
     return false;
   }
+  if (c->filter > ATT_FILTER_MA5) {
+    return false;
+  }
   if (c->info_mask == 0 || (c->info_mask & ~ATT_INFO_ALL) != 0) {
     return false;
   }
@@ -152,18 +155,20 @@ void att_cfg_pack(const att_cfg_t *c, uint8_t out[ATT_CFG_PAYLOAD_LEN])
 {
   out[0] = (uint8_t)(c->period_s >> 8);
   out[1] = (uint8_t)(c->period_s & 0xFF);
-  out[2] = c->info_mask;
-  out[3] = (uint8_t)(c->adv_ms >> 8);
-  out[4] = (uint8_t)(c->adv_ms & 0xFF);
-  out[5] = c->stream;
+  out[2] = c->filter;
+  out[3] = c->info_mask;
+  out[4] = (uint8_t)(c->adv_ms >> 8);
+  out[5] = (uint8_t)(c->adv_ms & 0xFF);
+  out[6] = c->stream;
 }
 
 void att_cfg_unpack(const uint8_t in[ATT_CFG_PAYLOAD_LEN], att_cfg_t *c)
 {
   c->period_s  = (uint16_t)((in[0] << 8) | in[1]);
-  c->info_mask = in[2];
-  c->adv_ms    = (uint16_t)((in[3] << 8) | in[4]);
-  c->stream    = in[5];
+  c->filter    = in[2];
+  c->info_mask = in[3];
+  c->adv_ms    = (uint16_t)((in[4] << 8) | in[5]);
+  c->stream    = in[6];
 }
 
 void att_report_pack(const att_report_t *r, uint8_t out[ATT_REPORT_PAYLOAD_LEN])
@@ -174,11 +179,13 @@ void att_report_pack(const att_report_t *r, uint8_t out[ATT_REPORT_PAYLOAD_LEN])
   out[3] = r->hour;
   out[4] = r->minute;
   out[5] = r->second;
-  out[6] = r->uid_len;
-  memcpy(&out[7], r->uid, 7);
-  out[14] = r->status;
-  out[15] = (uint8_t)(r->seq >> 8);
-  out[16] = (uint8_t)(r->seq & 0xFF);
+  out[6] = (uint8_t)((uint16_t)r->temp_x10 >> 8);
+  out[7] = (uint8_t)((uint16_t)r->temp_x10 & 0xFF);
+  out[8] = (uint8_t)(r->hum_x10 >> 8);
+  out[9] = (uint8_t)(r->hum_x10 & 0xFF);
+  out[10] = r->status;
+  out[11] = (uint8_t)(r->seq >> 8);
+  out[12] = (uint8_t)(r->seq & 0xFF);
 }
 
 void att_report_unpack(const uint8_t in[ATT_REPORT_PAYLOAD_LEN], att_report_t *r)
@@ -189,8 +196,8 @@ void att_report_unpack(const uint8_t in[ATT_REPORT_PAYLOAD_LEN], att_report_t *r
   r->hour = in[3];
   r->minute = in[4];
   r->second = in[5];
-  r->uid_len = in[6];
-  memcpy(r->uid, &in[7], 7);
-  r->status = in[14];
-  r->seq = (uint16_t)((in[15] << 8) | in[16]);
+  r->temp_x10 = (int16_t)(uint16_t)((in[6] << 8) | in[7]);
+  r->hum_x10 = (uint16_t)((in[8] << 8) | in[9]);
+  r->status = in[10];
+  r->seq = (uint16_t)((in[11] << 8) | in[12]);
 }

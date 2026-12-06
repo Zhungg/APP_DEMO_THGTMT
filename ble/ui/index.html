@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Quét quảng bá điểm danh</title>
+<title>Quét quảng bá nhiệt độ, độ ẩm</title>
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="bar">
-  <h1>AttCard</h1>
+  <h1>Cảm biến BLE</h1>
   <p class="status" id="scan-status" role="status">Đang kết nối...</p>
   <p class="note-demo" id="demo-badge" hidden>Dữ liệu mẫu, không phải từ board</p>
   <div class="tools">
@@ -32,7 +32,8 @@
               <th scope="col"><button type="button" data-sort="name">Thiết bị</button></th>
               <th scope="col"><button type="button" data-sort="address">MAC</button></th>
               <th scope="col" class="num"><button type="button" data-sort="rssi">RSSI (dBm)</button></th>
-              <th scope="col">UID cuối</th>
+              <th scope="col" class="num">°C</th>
+              <th scope="col" class="num">%RH</th>
               <th scope="col" class="num"><button type="button" data-sort="packets">Gói</button></th>
               <th scope="col" class="num">Giờ RTC</th>
               <th scope="col" class="num"><button type="button" data-sort="age">Gói cuối</button></th>
@@ -42,7 +43,7 @@
         </table>
       </div>
       <div class="empty" id="empty" hidden>
-        <p class="empty-title">Chưa thấy AttCard nào.</p>
+        <p class="empty-title">Chưa thấy board nào.</p>
         <p>Bật board và đặt gần laptop. Gói đầu tiên đến sau tối đa một chu kỳ quảng bá (đặt trong app PC, mặc định 1000 ms).</p>
       </div>
     </section>
@@ -51,7 +52,9 @@
       <figcaption>
         <span class="w-title">Sóng theo thời gian</span>
         <span class="seg" id="wave-metric" role="group" aria-label="Đại lượng vẽ">
-          <button type="button" data-metric="rssi" aria-pressed="true">RSSI</button>
+          <button type="button" data-metric="temp" aria-pressed="true">Nhiệt độ</button>
+          <button type="button" data-metric="hum" aria-pressed="false">Độ ẩm</button>
+          <button type="button" data-metric="rssi" aria-pressed="false">RSSI</button>
           <button type="button" data-metric="offset" aria-pressed="false">Độ lệch RTC</button>
         </span>
         <span class="seg" id="wave-win" role="group" aria-label="Khoảng thời gian hiển thị">
@@ -68,12 +71,14 @@
       <div class="hist-head">
         <h3 id="hist-h">Phân tích dữ liệu đã lưu</h3>
         <span class="seg" id="hist-mode" role="group" aria-label="Cách thống kê">
-          <button type="button" data-mode="uid" aria-pressed="true">Theo thẻ</button>
-          <button type="button" data-mode="hour" aria-pressed="false">Theo giờ trong ngày</button>
+          <button type="button" data-mode="temp" aria-pressed="true">Nhiệt độ</button>
+          <button type="button" data-mode="hum" aria-pressed="false">Độ ẩm</button>
+          <button type="button" data-mode="hourtemp" aria-pressed="false">Nhiệt độ TB theo giờ</button>
+          <button type="button" data-mode="hourhum" aria-pressed="false">Độ ẩm TB theo giờ</button>
         </span>
         <span class="w-read" id="hist-read"></span>
       </div>
-      <div class="hist-box"><svg id="hist" role="img" aria-label="Biểu đồ cột số gói đã lưu trong cơ sở dữ liệu"></svg></div>
+      <div class="hist-box"><svg id="hist" role="img" aria-label="Biểu đồ nhiệt độ hoặc độ ẩm đã lưu trong cơ sở dữ liệu"></svg></div>
       <ul class="hist-dev" id="hist-dev"></ul>
     </section>
   </div>
@@ -85,7 +90,7 @@
     </div>
 
     <div class="hero">
-      <p class="hero-val" id="d-time">--:--:--</p>
+      <p class="hero-val" id="d-time">--</p>
       <p class="hero-sub" id="d-date">&nbsp;</p>
       <p class="hero-age" id="d-hero-age">&nbsp;</p>
     </div>
@@ -105,7 +110,7 @@
       <h3 id="log-h">Gói nhận gần nhất</h3>
       <div class="log-scroll">
         <table class="log-table">
-          <thead><tr><th scope="col">Lúc nhận</th><th scope="col" class="num">RSSI</th><th scope="col">UID</th><th scope="col" class="num">Giờ RTC</th><th scope="col" class="num">Seq</th></tr></thead>
+          <thead><tr><th scope="col">Lúc nhận</th><th scope="col" class="num">RSSI</th><th scope="col" class="num">°C</th><th scope="col" class="num">%RH</th><th scope="col" class="num">Giờ RTC</th><th scope="col" class="num">Seq</th></tr></thead>
           <tbody id="d-log"></tbody>
         </table>
       </div>

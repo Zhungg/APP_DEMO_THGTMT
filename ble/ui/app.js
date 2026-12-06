@@ -26,7 +26,7 @@
   var paused = false;
   var sort = { key: "rssi", dir: "desc" };
   var waveWindow = 60;
-  var metric = "rssi";
+  var metric = "temp";
   var hoverX = null;
 
   try { els.others.checked = localStorage.getItem("showOthers") === "1"; } catch (e) { /* storage blocked */ }
@@ -53,7 +53,8 @@
 
   function timeText(f) { return f && f.hour !== null ? pad(f.hour) + ":" + pad(f.minute) + ":" + pad(f.second) : null; }
   function dateText(f) { return f && f.day !== null ? pad(f.day) + "/" + pad(f.month) + "/20" + pad(f.year) : null; }
-  function uidText(f) { return f && f.uid ? f.uid.match(/../g).join(" ") : null; }
+  function tempText(f) { return f && f.temp !== null ? f.temp.toFixed(1) : null; }
+  function humText(f) { return f && f.hum !== null ? f.hum.toFixed(1) : null; }
   function shortName(d) {
     if (!d.is_attcard) return d.name || "(không tên)";
     return (d.name || "ATT") + " " + d.address.slice(-2);
@@ -71,13 +72,13 @@
     tr.setAttribute("data-address", d.address);
     var c = {
       name: el("td", "name"), mac: el("td", "mono"), rssi: el("td", "num rssi"),
-      uid: el("td", "mono"), packets: el("td", "num"), time: el("td", "num"), age: el("td", "num age")
+      temp: el("td", "num"), hum: el("td", "num"), packets: el("td", "num"), time: el("td", "num"), age: el("td", "num age")
     };
     var dot = el("span", "dot"), label = el("span");
     c.name.appendChild(dot); c.name.appendChild(label);
     var val = el("span"), flag = el("span", "flag");
     c.rssi.appendChild(val); c.rssi.appendChild(flag);
-    ["name", "mac", "rssi", "uid", "packets", "time", "age"].forEach(function (k) { tr.appendChild(c[k]); });
+    ["name", "mac", "rssi", "temp", "hum", "packets", "time", "age"].forEach(function (k) { tr.appendChild(c[k]); });
     tr.addEventListener("click", function () { select(d.address); });
     return { tr: tr, c: c, dot: dot, label: label, val: val, flag: flag };
   }
@@ -98,7 +99,8 @@
     row.c.mac.textContent = d.address;
     row.val.textContent = minus(d.rssi);
     row.flag.textContent = weak && !lost ? "yếu" : "";
-    row.c.uid.textContent = uidText(d.fields) || "—";
+    row.c.temp.textContent = tempText(d.fields) || "—";
+    row.c.hum.textContent = humText(d.fields) || "—";
     row.c.packets.textContent = String(d.packets);
     row.c.time.textContent = timeText(d.fields) || "—";
     row.c.age.textContent = lost ? "mất tín hiệu " + ageText(age) : ageText(age);
@@ -143,17 +145,17 @@
     root.textContent = "";
     els.dumpNote.textContent = "";
     if (!d || !d.raw || !d.fields) {
-      els.dumpNote.textContent = d ? "Thiết bị này không gửi manufacturer data của board điểm danh." : "";
+      els.dumpNote.textContent = d ? "Thiết bị này không gửi manufacturer data của board cảm biến." : "";
       return;
     }
-    // company ID (low byte first), then the 16 data bytes as received:
-    // uid_len, uid[7], hour, minute, second, day, month, year (BCD), status, seq
+    // company ID (low byte first), then the 12 data bytes as received (BCD):
+    // temp x10 (2), humidity x10 (2), hour, minute, second, day, month, year, status, seq
     var cid = lastState && lastState.company_id !== undefined ? lastState.company_id : 0;
     var bytes = [cid & 0xFF, (cid >> 8) & 0xFF].concat(d.raw);
     var names = [
-      { at: 0, span: 2, text: "ID hãng" }, { at: 2, span: 1, text: "Dài" }, { at: 3, span: 7, text: "UID" },
-      { at: 10, span: 3, text: "Giờ RTC" }, { at: 13, span: 3, text: "Ngày RTC" },
-      { at: 16, span: 1, text: "Cờ" }, { at: 17, span: 1, text: "Seq" }
+      { at: 0, span: 2, text: "ID hãng" }, { at: 2, span: 2, text: "Nhiệt độ" }, { at: 4, span: 2, text: "Độ ẩm" },
+      { at: 6, span: 3, text: "Giờ RTC" }, { at: 9, span: 3, text: "Ngày RTC" },
+      { at: 12, span: 1, text: "Cờ" }, { at: 13, span: 1, text: "Seq" }
     ];
 
     root.style.gridTemplateColumns = "repeat(" + bytes.length + ", 1.65rem)";
@@ -164,7 +166,7 @@
     }
     function decimal(i, v) {
       if (i < 2) return "";
-      if (i >= 10 && i <= 15) return v === 0xFF ? "—" : hex2(v).replace(/^0/, "");   // BCD digits read as decimal
+      if (i >= 2 && i <= 11) return v === 0xFF ? "—" : hex2(v).replace(/^0/, "");   // BCD digits read as decimal
       return String(v);
     }
 
@@ -196,7 +198,7 @@
     box.appendChild(el("p", "", skew + ", " + rs.length + " gói trong " + span));
     var f = d.fields;
     if (f) {
-      box.appendChild(el("p", "", "Board: RFID " + (f.rfid_ok ? "OK" : "lỗi") + ", RTC " + (f.rtc_ok ? "OK" : "lỗi") + ", số thứ tự gói " + f.seq));
+      box.appendChild(el("p", "", "Board: DHT11 " + (f.dht_ok ? "OK" : "lỗi") + (f.stale ? " (giá trị cũ)" : "") + ", RTC " + (f.rtc_ok ? "OK" : "lỗi") + ", số thứ tự gói " + f.seq));
     }
   }
 
@@ -217,17 +219,20 @@
       for (var v = -40; v >= -90; v -= 10) t.push(v);
       return { min: -95, max: -40, ticks: t, decimals: 0, unit: "dBm", get: function (d) { return d.history; }, weak: true };
     }
+    var key = metric === "temp" ? "temp_history" : (metric === "hum" ? "hum_history" : "offset_history");
+    var unit = metric === "temp" ? "°C" : (metric === "hum" ? "%" : "s");
     var vals = [];
     shown.forEach(function (d) {
-      d.offset_history.forEach(function (p) { if (p[0] >= -waveWindow) vals.push(p[1]); });
+      d[key].forEach(function (p) { if (p[0] >= -waveWindow) vals.push(p[1]); });
     });
-    var lo = vals.length ? Math.min.apply(null, vals) : -2;
-    var hi = vals.length ? Math.max.apply(null, vals) : 2;
-    if (hi - lo < 3) { var mid = (hi + lo) / 2; lo = mid - 1.5; hi = mid + 1.5; }
+    var span0 = metric === "offset" ? 3 : 4;
+    var lo = vals.length ? Math.min.apply(null, vals) : (metric === "hum" ? 40 : -2);
+    var hi = vals.length ? Math.max.apply(null, vals) : (metric === "hum" ? 70 : 2);
+    if (hi - lo < span0) { var mid = (hi + lo) / 2; lo = mid - span0 / 2; hi = mid + span0 / 2; }
     var pad2 = (hi - lo) * 0.1;
     lo -= pad2; hi += pad2;
     var nt = niceTicks(lo, hi);
-    return { min: lo, max: hi, ticks: nt.ticks, decimals: nt.step < 1 ? 1 : 0, unit: "s", get: function (d) { return d.offset_history; }, weak: false };
+    return { min: lo, max: hi, ticks: nt.ticks, decimals: nt.step < 1 ? 1 : 0, unit: unit, get: function (d) { return d[key]; }, weak: false };
   }
 
   function renderWave(shown, now) {
@@ -293,7 +298,8 @@
     });
     if (!any) {
       text("nodata", L + pw / 2, T + ph / 2, "middle",
-        metric === "offset" ? "Chưa có dữ liệu. Cần board gửi cả giờ và ngày (lệnh ITEMS ALL)." : "Chưa đủ dữ liệu để vẽ sóng.");
+        metric === "offset" ? "Chưa có dữ liệu. Cần board gửi cả giờ và ngày (bật Giờ, ngày RTC trong cấu hình)." :
+        (metric === "rssi" ? "Chưa đủ dữ liệu để vẽ sóng." : "Chưa có mẫu hợp lệ. Cần board gửi nhiệt độ và độ ẩm."));
     }
 
     els.waveRead.textContent = "";
@@ -303,7 +309,7 @@
       selHist.forEach(function (p) { if (Math.abs(p[0] - secAt) < Math.abs(best[0] - secAt)) best = p; });
       root.appendChild(svg("line", { class: "cursor", x1: x(best[0]), x2: x(best[0]), y1: T, y2: T + ph }));
       root.appendChild(svg("rect", { class: "cursor-dot", x: x(best[0]) - 4, y: y(best[1]) - 4, width: 8, height: 8 }));
-      els.waveRead.textContent = best[0].toFixed(1) + " s, " + (metric === "rssi" ? minus(best[1]) + " dBm" : signed(best[1], 2) + " s");
+      els.waveRead.textContent = best[0].toFixed(1) + " s, " + (metric === "rssi" ? minus(best[1]) + " dBm" : (metric === "offset" ? signed(best[1], 2) + " s" : best[1].toFixed(1) + (metric === "temp" ? " °C" : " %")));
     }
   }
 
@@ -343,7 +349,8 @@
       tr.appendChild(el("td", "", clock(ts) + "." + Math.floor((ts % 1) * 10)));
       tr.appendChild(el("td", "num", String(p[1])));
       var f = p[3];
-      tr.appendChild(el("td", "hexs", uidText(f) || "—"));
+      tr.appendChild(el("td", "num", tempText(f) || "—"));
+      tr.appendChild(el("td", "num", humText(f) || "—"));
       tr.appendChild(el("td", "num", timeText(f) || "—"));
       tr.appendChild(el("td", "num", f ? String(f.seq) : "—"));
       body.appendChild(tr);
@@ -357,7 +364,7 @@
     if (!d) {
       els.name.textContent = "Chọn một thiết bị";
       els.mac.textContent = "";
-      els.time.textContent = "--:--:--";
+      els.time.textContent = "--";
       els.date.textContent = " ";
       els.heroAge.textContent = " ";
       renderDump(null); renderStats(null); renderLog(null, now);
@@ -366,11 +373,12 @@
     var f = d.fields;
     els.name.textContent = shortName(d);
     els.mac.textContent = d.address;
-    var uid = uidText(f);
-    els.time.textContent = d.is_attcard ? (uid || "Chưa có thẻ") : "--";
-    els.time.classList.toggle("long", !!(f && f.uid_len > 4));
+    var tp = tempText(f), hm = humText(f);
+    els.time.textContent = d.is_attcard ? (tp ? tp + " °C" : "--") : "--";
     var when = [timeText(f), dateText(f)].filter(Boolean).join(", ");
-    els.date.textContent = d.is_attcard ? (uid ? "Quẹt lúc " + (when || "không rõ giờ") : (when ? "Giờ board " + when : "Board chưa quẹt thẻ nào")) : "Không phải board điểm danh";
+    els.date.textContent = d.is_attcard
+      ? "Độ ẩm " + (hm ? hm + " %" : "--") + (when ? ", giờ board " + when : "")
+      : "Không phải board cảm biến";
     els.heroAge.textContent = "cập nhật " + ageText(ageOf(d, now)) + " trước, chu kỳ gói " + (d.interval ? Math.round(d.interval * 1000) + " ms" : "--");
     renderDump(d);
     renderStats(d);

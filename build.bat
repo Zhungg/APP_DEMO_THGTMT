@@ -4,3 +4,4 @@ rem att_proto.c/h: ban sao giao thuc UART cua firmware (AttendanceCard\att_proto
 if not exist sqlite\sqlite3.o gcc -O2 -c sqlite\sqlite3.c -o sqlite\sqlite3.o
 gcc -std=gnu99 -O2 -Wall -mwindows -I. -o attcard_gui.exe attcard_gui.c att_proto.c sqlite\sqlite3.o -lcomctl32 -lgdi32
 gcc -std=gnu99 -O2 -Wall -mwindows -I. -o attcard_ble.exe attcard_ble.c sqlite\sqlite3.o -lcomctl32 -lgdi32
+gcc -std=gnu99 -O2 -Wall -I. -o att_cli.exe att_cli.c att_proto.c sqlite\sqlite3.o

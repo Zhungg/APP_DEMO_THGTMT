@@ -2,11 +2,11 @@
  * attcard_ble.c - App PC (Win32, thuần C) bắt gói quảng bá BLE của board và hiển thị dữ liệu (ý cộng 2 của câu 1).
  *
  * - Quét BLE bằng WinRT BluetoothLEAdvertisementWatcher (gọi qua COM vtable, không cần header WinRT).
- * - Chọn thiết bị theo tiền tố tên (mặc định "ATT"), mỗi thiết bị một dòng: RSSI, UID, giờ ngày RTC, cờ, seq.
- * - Giải mã gói: company ID 0x02FF + 16 byte
- *     uid_len, uid[7], giờ, phút, giây, ngày, tháng, năm (BCD), status, seq.   0xFF = trường không hợp lệ.
+ * - Chọn thiết bị theo tiền tố tên (mặc định "ATT"), mỗi thiết bị một dòng: RSSI, nhiệt độ, độ ẩm, giờ ngày RTC, seq.
+ * - Giải mã gói: company ID 0x02FF + 12 byte, tất cả dạng BCD
+ *     nhiệt độ x10 (2 byte), độ ẩm x10 (2 byte), giờ, phút, giây, ngày, tháng, năm, status, seq.   0xFF = trường không hợp lệ.
  * - Đồ thị RSSI 60 giây của thiết bị đang chọn.
- * - Mỗi gói có seq mới được lưu vào bảng adv của attendance.db (cùng file với attcard_gui và ble_scan.py).
+ * - Mỗi gói có nội dung mới được lưu vào bảng adv của sensor.db (cùng file với attcard_gui và ble_scan.py).
  *
  * Chạy với tham số --selftest <giây> để quét không giao diện, ghi kết quả ra selftest.txt rồi thoát.
  * Biên dịch: xem build.bat.
@@ -23,12 +23,12 @@
 #include <time.h>
 #include "sqlite/sqlite3.h"
 
-#define DB_FILE        "attendance.db"
+#define DB_FILE        "sensor.db"
 #define MAX_DEV        64
 #define HIST_N         240
 #define HIST_SECONDS   60
 #define COMPANY_ATT    0x02FF
-#define ATT_DATA_LEN   16
+#define ATT_DATA_LEN   12
 #define WM_ADV         (WM_APP + 1)
 
 enum {
@@ -143,11 +143,16 @@ static int bcd(unsigned char b)                            /* -1 nếu 0xFF ho�
 /* ---- giải mã gói ATT ---- */
 typedef struct {
   int ok;
-  char uid[16];                                            /* rỗng nếu chưa có thẻ */
-  int uid_len;
+  int temp, hum;                                           /* x10, -1 nếu không hợp lệ */
   int h, mi, s, d, mo, y;                                  /* -1 nếu không hợp lệ */
   int status, seq;
 } att_t;
+
+static int bcd4(unsigned char hi, unsigned char lo)
+{
+  int a = bcd(hi), b = bcd(lo);
+  return (a < 0 || b < 0) ? -1 : a * 100 + b;
+}
 
 static att_t att_decode(const unsigned char *p, int len)
 {
@@ -155,14 +160,20 @@ static att_t att_decode(const unsigned char *p, int len)
   memset(&a, 0, sizeof(a));
   if (len < ATT_DATA_LEN) return a;
   a.ok = 1;
-  a.uid_len = p[0];
-  if (a.uid_len == 4 || a.uid_len == 7)
-    for (int i = 0; i < a.uid_len; i++) sprintf(a.uid + i * 2, "%02X", p[1 + i]);
-  a.h = bcd(p[8]); a.mi = bcd(p[9]); a.s = bcd(p[10]);
-  a.d = bcd(p[11]); a.mo = bcd(p[12]); a.y = bcd(p[13]);
-  a.status = p[14];
-  a.seq = p[15];
+  a.temp = bcd4(p[0], p[1]);
+  a.hum = bcd4(p[2], p[3]);
+  a.h = bcd(p[4]); a.mi = bcd(p[5]); a.s = bcd(p[6]);
+  a.d = bcd(p[7]); a.mo = bcd(p[8]); a.y = bcd(p[9]);
+  a.status = p[10];
+  a.seq = p[11];
   return a;
+}
+
+static int x10_str(int v, char *out)                       /* v = -1: không hợp lệ */
+{
+  if (v < 0) { strcpy(out, "--"); return 0; }
+  sprintf(out, "%d.%d", v / 10, v % 10);
+  return 1;
 }
 
 static int att_time(const att_t *a, char *t)
@@ -188,7 +199,7 @@ static void db_open(void)
   sqlite3_exec(g_db,
     "CREATE TABLE IF NOT EXISTS adv ("
     " id INTEGER PRIMARY KEY AUTOINCREMENT,"
-    " pc_ts TEXT NOT NULL, address TEXT, rssi INTEGER, uid TEXT,"
+    " pc_ts TEXT NOT NULL, address TEXT, rssi INTEGER, temp_x10 INTEGER, hum_x10 INTEGER,"
     " rtc_time TEXT, rtc_date TEXT, seq INTEGER, status INTEGER);", NULL, NULL, NULL);
 }
 
@@ -200,7 +211,7 @@ static void db_save(const bdev_t *v, const att_t *a)
   time_t now = time(NULL);
   if (!g_db) return;
   if (sqlite3_prepare_v2(g_db,
-        "INSERT INTO adv(pc_ts,address,rssi,uid,rtc_time,rtc_date,seq,status) VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO adv(pc_ts,address,rssi,temp_x10,hum_x10,rtc_time,rtc_date,seq,status) VALUES(?,?,?,?,?,?,?,?,?)",
         -1, &st, NULL) != SQLITE_OK) return;
   strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", localtime(&now));
   addr_text(v->addr, wa);
@@ -210,11 +221,12 @@ static void db_save(const bdev_t *v, const att_t *a)
   sqlite3_bind_text(st, 1, ts, -1, SQLITE_STATIC);
   sqlite3_bind_text(st, 2, ad, -1, SQLITE_STATIC);
   sqlite3_bind_int(st, 3, v->rssi);
-  if (a->uid[0]) sqlite3_bind_text(st, 4, a->uid, -1, SQLITE_STATIC); else sqlite3_bind_null(st, 4);
-  if (strcmp(t, "--")) sqlite3_bind_text(st, 5, t, -1, SQLITE_STATIC); else sqlite3_bind_null(st, 5);
-  if (strcmp(d, "--")) sqlite3_bind_text(st, 6, d, -1, SQLITE_STATIC); else sqlite3_bind_null(st, 6);
-  sqlite3_bind_int(st, 7, a->seq);
-  sqlite3_bind_int(st, 8, a->status);
+  if (a->temp >= 0) sqlite3_bind_int(st, 4, a->temp); else sqlite3_bind_null(st, 4);
+  if (a->hum >= 0) sqlite3_bind_int(st, 5, a->hum); else sqlite3_bind_null(st, 5);
+  if (strcmp(t, "--")) sqlite3_bind_text(st, 6, t, -1, SQLITE_STATIC); else sqlite3_bind_null(st, 6);
+  if (strcmp(d, "--")) sqlite3_bind_text(st, 7, d, -1, SQLITE_STATIC); else sqlite3_bind_null(st, 7);
+  sqlite3_bind_int(st, 8, a->seq);
+  sqlite3_bind_int(st, 9, a->status);
   sqlite3_step(st);
   sqlite3_finalize(st);
 }
@@ -225,16 +237,16 @@ static void summary_reload(void)
   wchar_t buf[200], last[32];
   if (!g_db) { SetWindowTextW(g_summary, L"Không mở được cơ sở dữ liệu."); return; }
   if (sqlite3_prepare_v2(g_db,
-        "SELECT COUNT(*), COUNT(DISTINCT uid), IFNULL(AVG(rssi),0), IFNULL(MIN(rssi),0), IFNULL(MAX(rssi),0),"
-        " IFNULL(MAX(pc_ts),'') FROM adv", -1, &st, NULL) != SQLITE_OK) return;
+        "SELECT COUNT(*), IFNULL(AVG(temp_x10),0), IFNULL(AVG(hum_x10),0), IFNULL(AVG(rssi),0), IFNULL(MIN(rssi),0),"
+        " IFNULL(MAX(rssi),0), IFNULL(MAX(pc_ts),'') FROM adv", -1, &st, NULL) != SQLITE_OK) return;
   if (sqlite3_step(st) == SQLITE_ROW) {
-    utf8_to_w((const char *)sqlite3_column_text(st, 5), last, 32);
+    utf8_to_w((const char *)sqlite3_column_text(st, 6), last, 32);
     if (sqlite3_column_int(st, 0) == 0)
       _snwprintf(buf, 199, L"Cơ sở dữ liệu: chưa lưu gói nào.");
     else
-      _snwprintf(buf, 199, L"Cơ sở dữ liệu: %d gói, %d UID. RSSI trung bình %.0f dBm (từ %d đến %d). Gói gần nhất: %ls",
-                 sqlite3_column_int(st, 0), sqlite3_column_int(st, 1), sqlite3_column_double(st, 2),
-                 sqlite3_column_int(st, 3), sqlite3_column_int(st, 4), last);
+      _snwprintf(buf, 199, L"Cơ sở dữ liệu: %d gói. Trung bình %.1f °C, %.1f %%. RSSI trung bình %.0f dBm (từ %d đến %d). Gói gần nhất: %ls",
+                 sqlite3_column_int(st, 0), sqlite3_column_double(st, 1) / 10.0, sqlite3_column_double(st, 2) / 10.0,
+                 sqlite3_column_double(st, 3), sqlite3_column_int(st, 4), sqlite3_column_int(st, 5), last);
     SetWindowTextW(g_summary, buf);
   }
   sqlite3_finalize(st);
@@ -425,34 +437,37 @@ static void list_refresh(void)
   SendMessageW(g_list, LVM_DELETEALLITEMS, 0, 0);
   for (int i = 0; i < g_ndev; i++) {
     bdev_t *v = &g_dev[i];
-    wchar_t c[8][40];
-    char t[16], d[16];
+    wchar_t c[9][40];
+    char t[16], d[16], tp[16], hm[16];
     LVITEMW it;
     int row;
     if (prefix[0] && _wcsnicmp(v->name, prefix, wcslen(prefix)) != 0) continue;
     wcscpy(c[0], v->name[0] ? v->name : L"(không tên)");
     addr_text(v->addr, c[1]);
     _snwprintf(c[2], 39, L"%d", v->rssi);
-    c[3][0] = c[4][0] = c[5][0] = c[6][0] = 0;
+    c[3][0] = c[4][0] = c[5][0] = c[6][0] = c[7][0] = 0;
     if (is_att(v)) {
       att_t a = att_decode(v->mfr, v->mfr_len);
       att_time(&a, t);
       att_date(&a, d);
-      utf8_to_w(a.uid[0] ? a.uid : "chưa có thẻ", c[3], 40);
-      utf8_to_w(t, c[4], 40);
-      utf8_to_w(d, c[5], 40);
-      _snwprintf(c[6], 39, L"%d", a.seq);
+      x10_str(a.temp, tp);
+      x10_str(a.hum, hm);
+      utf8_to_w(tp, c[3], 40);
+      utf8_to_w(hm, c[4], 40);
+      utf8_to_w(t, c[5], 40);
+      utf8_to_w(d, c[6], 40);
+      _snwprintf(c[7], 39, L"%d", a.seq);
     } else if (v->has_mfr) {
       _snwprintf(c[3], 39, L"hãng 0x%04X", v->company);
     }
-    _snwprintf(c[7], 39, L"%u", v->packets);
+    _snwprintf(c[8], 39, L"%u", v->packets);
     memset(&it, 0, sizeof(it));
     it.mask = LVIF_TEXT | LVIF_PARAM;
     it.iItem = shown;
     it.pszText = c[0];
     it.lParam = (LPARAM)i;
     row = (int)SendMessageW(g_list, LVM_INSERTITEMW, 0, (LPARAM)&it);
-    for (int k = 1; k < 8; k++) {
+    for (int k = 1; k < 9; k++) {
       LVITEMW s;
       memset(&s, 0, sizeof(s));
       s.iSubItem = k;
@@ -513,33 +528,36 @@ static void decode_refresh(void)
   if (is_att(v)) {
     att_t a = att_decode(v->mfr, v->mfr_len);
     char t[16], d[16];
-    wchar_t wt[20], wd[20], wu[20];
+    wchar_t wt[20], wd[20], wv[24];
+    char tp[16], hm[16];
     att_time(&a, t);
     att_date(&a, d);
     utf8_to_w(t, wt, 20);
     utf8_to_w(d, wd, 20);
-    utf8_to_w(a.uid[0] ? a.uid : "chưa có thẻ", wu, 20);
-    wcscpy(rows[n][0], L"Độ dài UID");
-    _snwprintf(rows[n][1], 95, L"%02X", v->mfr[0]);
-    if (a.uid[0]) _snwprintf(rows[n][2], 95, L"%d byte", a.uid_len); else wcscpy(rows[n][2], L"0xFF: chưa có thẻ");
+    x10_str(a.temp, tp);
+    x10_str(a.hum, hm);
+    wcscpy(rows[n][0], L"Nhiệt độ");
+    _snwprintf(rows[n][1], 95, L"%02X %02X", v->mfr[0], v->mfr[1]);
+    utf8_to_w(tp, wv, 24);
+    if (a.temp >= 0) _snwprintf(rows[n][2], 95, L"%ls °C", wv); else wcscpy(rows[n][2], L"không hợp lệ (FF)");
     n++;
-    wcscpy(rows[n][0], L"UID thẻ");
-    rows[n][1][0] = 0;
-    for (int i = 0; i < a.uid_len && i < 7; i++) _snwprintf(rows[n][1] + i * 3, 4, L"%02X ", v->mfr[1 + i]);
-    wcscpy(rows[n][2], wu);
+    wcscpy(rows[n][0], L"Độ ẩm");
+    _snwprintf(rows[n][1], 95, L"%02X %02X", v->mfr[2], v->mfr[3]);
+    utf8_to_w(hm, wv, 24);
+    if (a.hum >= 0) _snwprintf(rows[n][2], 95, L"%ls %%", wv); else wcscpy(rows[n][2], L"không hợp lệ (FF)");
     n++;
     wcscpy(rows[n][0], L"Giờ RTC");
-    _snwprintf(rows[n][1], 95, L"%02X %02X %02X", v->mfr[8], v->mfr[9], v->mfr[10]);
+    _snwprintf(rows[n][1], 95, L"%02X %02X %02X", v->mfr[4], v->mfr[5], v->mfr[6]);
     wcscpy(rows[n][2], wt);
     n++;
     wcscpy(rows[n][0], L"Ngày RTC");
-    _snwprintf(rows[n][1], 95, L"%02X %02X %02X", v->mfr[11], v->mfr[12], v->mfr[13]);
+    _snwprintf(rows[n][1], 95, L"%02X %02X %02X", v->mfr[7], v->mfr[8], v->mfr[9]);
     wcscpy(rows[n][2], wd);
     n++;
     wcscpy(rows[n][0], L"Cờ trạng thái");
     _snwprintf(rows[n][1], 95, L"%02X", a.status);
-    _snwprintf(rows[n][2], 95, L"RFID %ls, RTC %ls, %ls", (a.status & 1) ? L"OK" : L"lỗi", (a.status & 2) ? L"OK" : L"lỗi",
-               (a.status & 4) ? L"có thẻ" : L"chưa có thẻ");
+    _snwprintf(rows[n][2], 95, L"DHT11 %ls, RTC %ls%ls", (a.status & 1) ? L"OK" : L"lỗi", (a.status & 2) ? L"OK" : L"lỗi",
+               (a.status & 8) ? L", giá trị cũ" : L"");
     n++;
     wcscpy(rows[n][0], L"Số thứ tự gói");
     _snwprintf(rows[n][1], 95, L"%02X", a.seq);
@@ -549,7 +567,7 @@ static void decode_refresh(void)
     wcscpy(rows[n][0], L"Dữ liệu hãng");
     rows[n][1][0] = 0;
     for (int i = 0; i < v->mfr_len && i < 8; i++) _snwprintf(rows[n][1] + i * 3, 4, L"%02X ", v->mfr[i]);
-    _snwprintf(rows[n][2], 95, L"%d byte, không phải gói điểm danh", v->mfr_len);
+    _snwprintf(rows[n][2], 95, L"%d byte, không phải gói của board ATT", v->mfr_len);
     n++;
   }
   for (int r = 0; r < n; r++) {
@@ -653,29 +671,31 @@ static void demo_tick(void)
 {
   static const ULONGLONG addr[2] = { 0xCC86EC7DBD5BULL, 0xCC86EC7DBD6AULL };
   static const wchar_t *name[2] = { L"ATT-01", L"ATT-02" };
-  static const unsigned char uids[3][4] = { { 0x4B, 0x1A, 0xC2, 0x07 }, { 0xD3, 0x59, 0x0E, 0x91 }, { 0x1F, 0x8C, 0x66, 0xA4 } };
-  static int tick, seq[2], card[2], rssi[2] = { -58, -71 };
+  static int tick, seq[2], rssi[2] = { -58, -71 }, temp[2] = { 273, 291 }, hum[2] = { 605, 548 };
   static unsigned char data[2][ATT_DATA_LEN];
   time_t now = time(NULL);
   struct tm *tm = localtime(&now);
   tick++;
   for (int b = 0; b < 2; b++) {
     adv_msg_t m;
-    if (tick % (b ? 9 : 6) == 1) {                       /* có người quẹt thẻ */
+    if (tick % 3 == 1 + b % 2) {                         /* board lấy mẫu mới */
       seq[b]++;
-      card[b] = (card[b] + 1 + b) % 3;
+      temp[b] += (rand() % 5) - 2;
+      hum[b] += (rand() % 7) - 3;
+      if (temp[b] < 150) temp[b] = 150;
+      if (temp[b] > 400) temp[b] = 400;
+      if (hum[b] < 200) hum[b] = 200;
+      if (hum[b] > 950) hum[b] = 950;
+      data[b][0] = to_bcd(temp[b] / 100); data[b][1] = to_bcd(temp[b] % 100);
+      data[b][2] = to_bcd(hum[b] / 100); data[b][3] = to_bcd(hum[b] % 100);
+      data[b][4] = to_bcd(tm->tm_hour); data[b][5] = to_bcd(tm->tm_min); data[b][6] = to_bcd(tm->tm_sec);
+      data[b][7] = to_bcd(tm->tm_mday); data[b][8] = to_bcd(tm->tm_mon + 1); data[b][9] = to_bcd(tm->tm_year % 100);
+      data[b][10] = 3;
+      data[b][11] = (unsigned char)seq[b];
+    } else if (!seq[b]) {                                /* chưa có mẫu nào */
       memset(data[b], 0xFF, ATT_DATA_LEN);
-      data[b][0] = 4;
-      memcpy(&data[b][1], uids[card[b]], 4);
-      memset(&data[b][5], 0xFF, 3);
-      data[b][8] = to_bcd(tm->tm_hour); data[b][9] = to_bcd(tm->tm_min); data[b][10] = to_bcd(tm->tm_sec);
-      data[b][11] = to_bcd(tm->tm_mday); data[b][12] = to_bcd(tm->tm_mon + 1); data[b][13] = to_bcd(tm->tm_year % 100);
-      data[b][14] = 7;
-      data[b][15] = (unsigned char)seq[b];
-    } else if (!seq[b]) {                                /* chưa quẹt lần nào */
-      memset(data[b], 0xFF, ATT_DATA_LEN);
-      data[b][14] = 3;
-      data[b][15] = 0;
+      data[b][10] = 0;
+      data[b][11] = 0;
     }
     rssi[b] += (rand() % 7) - 3 + (rssi[b] < (b ? -75 : -62) ? 1 : -1);
     memset(&m, 0, sizeof(m));
@@ -785,8 +805,8 @@ static HWND mk_list(int id, int x, int y, int w, int h, const wchar_t **names, c
 
 static void build_ui(void)
 {
-  static const wchar_t *n1[8] = { L"Tên", L"Địa chỉ", L"RSSI", L"UID thẻ", L"Giờ RTC", L"Ngày RTC", L"Seq", L"Gói" };
-  static const int w1[8] = { 62, 134, 42, 88, 64, 94, 36, 38 };
+  static const wchar_t *n1[9] = { L"Tên", L"Địa chỉ", L"RSSI", L"°C", L"%RH", L"Giờ RTC", L"Ngày RTC", L"Seq", L"Gói" };
+  static const int w1[9] = { 56, 132, 40, 46, 46, 72, 88, 34, 38 };
   static const wchar_t *n2[3] = { L"Trường", L"Byte hex", L"Giá trị" };
   static const int w2[3] = { 90, 104, 176 };
 
@@ -798,7 +818,7 @@ static void build_ui(void)
   g_info = mk(L"STATIC", L"Để trống ô tên: xem mọi thiết bị BLE.", 0, 700, 14, 290, 22, IDC_INFO);
 
   mk(L"STATIC", L"Thiết bị đang quảng bá", 0, 12, 46, 300, 20, 0);
-  g_list = mk_list(IDC_LIST, 10, 68, 590, 280, n1, w1, 8);
+  g_list = mk_list(IDC_LIST, 10, 68, 590, 280, n1, w1, 9);
   mk(L"STATIC", L"Giải mã gói quảng bá của thiết bị đang chọn", 0, 614, 46, 370, 20, 0);
   g_decode = mk_list(IDC_DECODE, 610, 68, 380, 280, n2, w2, 3);
 
@@ -886,13 +906,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
   g_font_mono = g_font;
 
   AdjustWindowRect(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
-  g_wnd = CreateWindowExW(0, L"AttBleMain", L"Bắt gói quảng bá BLE của board điểm danh",
+  g_wnd = CreateWindowExW(0, L"AttBleMain", L"Bắt gói quảng bá BLE: nhiệt độ, độ ẩm, giờ RTC",
                           WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                           CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
                           NULL, NULL, inst, NULL);
   build_ui();
   g_demo = cmd && strstr(cmd, "--demo") != NULL;
-  if (g_demo) g_dbfile = "attcard_demo.db";                 /* không làm bẩn attendance.db thật */
+  if (g_demo) g_dbfile = "attcard_demo.db";                 /* không làm bẩn sensor.db thật */
   db_open();
   summary_reload();
   SetTimer(g_wnd, IDT_UI, 250, NULL);

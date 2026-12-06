@@ -171,3 +171,4 @@ tr.lost td.age { color: var(--bad); font-weight: 500; }
 .hist-box .hval { fill: var(--ink); font: 500 12px var(--font); }
 .hist-dev { list-style: none; margin: 0; padding: 6px 10px 8px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 13px; }
 .hist-dev:empty { display: none; }
+.hist-box .hline { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linejoin: round; }

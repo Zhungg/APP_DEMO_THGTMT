@@ -46,22 +46,24 @@ extern "C" {
 #define ATT_ERR_RTC         4
 
 // ---- cờ trạng thái trong REPORT ----
-#define ATT_ST_RFID_OK      (1 << 0)   // chip RC522 trả lời
+#define ATT_ST_DHT_OK       (1 << 0)   // DHT11 đọc được
 #define ATT_ST_RTC_OK       (1 << 1)   // TinyRTC đọc được
-#define ATT_ST_CARD         (1 << 2)   // bản tin có UID của một thẻ
+#define ATT_ST_FILTERED     (1 << 2)   // giá trị đã qua bộ lọc trung bình trượt
+#define ATT_ST_STALE        (1 << 3)   // DHT11 lỗi, đang dùng giá trị cũ
 
-// ---- bộ lọc (dùng cho thư viện att_filter, không nằm trong cấu hình thiết bị) ----
+// ---- bộ lọc trung bình trượt trên board ----
 #define ATT_FILTER_NONE     0
 #define ATT_FILTER_MA3      1          // trung bình trượt 3 mẫu
 #define ATT_FILTER_MA5      2          // trung bình trượt 5 mẫu
 
 // ---- thông tin cần lấy (info_mask) ----
-#define ATT_INFO_UID        (1 << 0)
-#define ATT_INFO_TIME       (1 << 1)
-#define ATT_INFO_ALL        0x03
+#define ATT_INFO_TEMP       (1 << 0)
+#define ATT_INFO_HUM        (1 << 1)
+#define ATT_INFO_TIME       (1 << 2)
+#define ATT_INFO_ALL        0x07
 
 // ---- giới hạn cấu hình ----
-#define ATT_PERIOD_MIN_S    2          // khoảng chống đọc lặp tối thiểu (s)
+#define ATT_PERIOD_MIN_S    2          // chu kỳ lấy mẫu tối thiểu (s)
 #define ATT_PERIOD_MAX_S    3600
 #define ATT_ADV_MIN_MS      100
 #define ATT_ADV_MAX_MS      10000
@@ -74,24 +76,25 @@ typedef struct {
 } att_frame_t;
 
 typedef struct {
-  uint16_t period_s;      // khoảng chống đọc lặp (s): cùng một thẻ chạm lại trong khoảng này thì bỏ qua
+  uint16_t period_s;      // chu kỳ lấy mẫu (s)
+  uint8_t  filter;        // ATT_FILTER_*
   uint8_t  info_mask;     // ATT_INFO_*
   uint16_t adv_ms;        // chu kỳ quảng bá BLE (ms)
-  uint8_t  stream;        // 1: MCU tự gửi REPORT mỗi lần có thẻ quẹt
+  uint8_t  stream;        // 1: MCU tự gửi REPORT sau mỗi lần lấy mẫu
 } att_cfg_t;
 
 typedef struct {
   uint8_t  year, month, day;        // năm 2 chữ số, nhị phân
   uint8_t  hour, minute, second;
-  uint8_t  uid_len;                 // 0 (không có thẻ), 4 hoặc 7
-  uint8_t  uid[7];                  // UID thẻ, phần thừa là 0
+  int16_t  temp_x10;                // nhiệt độ x10 (°C), có dấu
+  uint16_t hum_x10;                 // độ ẩm x10 (%)
   uint8_t  status;                  // ATT_ST_*
   uint16_t seq;                     // số thứ tự bản tin
 } att_report_t;
 
-#define ATT_CFG_PAYLOAD_LEN     6
+#define ATT_CFG_PAYLOAD_LEN     7
 #define ATT_TIME_PAYLOAD_LEN    6
-#define ATT_REPORT_PAYLOAD_LEN  17
+#define ATT_REPORT_PAYLOAD_LEN  13
 
 // ---- CRC và mã hoá ----
 uint16_t att_crc16(const uint8_t *data, size_t len);

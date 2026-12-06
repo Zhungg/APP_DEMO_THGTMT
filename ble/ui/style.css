@@ -40,6 +40,12 @@ h1, h2, h3, p, dl, dd, figure { margin: 0; }
 .status { color: var(--muted); }
 .note-demo { color: var(--note); font-weight: 500; }
 .tools { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.search {
+  width: 210px; max-width: 100%; font: 500 14px var(--font); color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--r); padding: 5px 10px;
+}
+.search:hover { border-color: var(--ink); }
+.search:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500; }
 .check input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
 button {

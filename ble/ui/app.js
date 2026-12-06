@@ -9,7 +9,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var els = {
     rows: $("rows"), table: $("devices"), empty: $("empty"), status: $("scan-status"),
-    demo: $("demo-badge"), alert: $("alert"), others: $("show-others"),
+    demo: $("demo-badge"), alert: $("alert"), others: $("show-others"), search: $("name-search"),
     pause: $("btn-pause"), clear: $("btn-clear"), detail: $("detail"),
     name: $("d-name"), mac: $("d-mac"), time: $("d-time"), date: $("d-date"), heroAge: $("d-hero-age"),
     dump: $("d-dump"), dumpNote: $("d-dump-note"), statsH: $("stats-h"), stats: $("d-stats"),
@@ -28,8 +28,17 @@
   var waveWindow = 60;
   var metric = "temp";
   var hoverX = null;
+  var query = "";             // text in the name search box, lower case and trimmed
+  var emptyTitle = null;      // original "no board yet" heading, restored when the search is cleared
 
   try { els.others.checked = localStorage.getItem("showOthers") === "1"; } catch (e) { /* storage blocked */ }
+  try { els.search.value = localStorage.getItem("nameSearch") || ""; } catch (e) { /* storage blocked */ }
+  query = els.search.value.trim().toLowerCase();
+
+  // A device matches when its name (or MAC address) contains the typed text, ignoring case.
+  function matches(d) {
+    return (d.name || "").toLowerCase().indexOf(query) >= 0 || d.address.toLowerCase().indexOf(query) >= 0;
+  }
 
   function pad(n) { return (n < 10 ? "0" : "") + n; }
   function clock(ts) { var d = new Date(ts * 1000); return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()); }
@@ -403,7 +412,12 @@
     var prefix = paused ? "Đã tạm dừng, " : (state.demo ? "" : (state.error ? "Không quét, " : "Đang quét, "));
     els.status.textContent = prefix + att + " board" + (others ? ", " + others + " thiết bị khác" : "");
 
-    var shown = state.devices.filter(function (d) { return d.is_attcard || els.others.checked; });
+    // With text in the search box every device is searched, boards and others alike;
+    // without it the "show other devices" checkbox decides as before.
+    var shown = state.devices.filter(function (d) {
+      return query ? matches(d) : (d.is_attcard || els.others.checked);
+    });
+    if (query) els.status.textContent += " | tìm \"" + els.search.value.trim() + "\": " + shown.length + " thiết bị";
     shown.sort(function (a, b) {
       var va = sortValue(a, sort.key, now), vb = sortValue(b, sort.key, now);
       var r = va < vb ? -1 : (va > vb ? 1 : 0);
@@ -426,6 +440,11 @@
 
     els.table.hidden = shown.length === 0;
     els.empty.hidden = shown.length !== 0;
+    var title = els.empty.querySelector(".empty-title");
+    if (title) {
+      if (emptyTitle === null) emptyTitle = title.textContent;
+      title.textContent = query ? "Không có thiết bị nào khớp \"" + els.search.value.trim() + "\"." : emptyTitle;
+    }
     lastShown = shown; lastNow = now;
     renderWave(shown, now);
     renderDetail(shown.filter(function (d) { return d.address === selected; })[0] || null, now);
@@ -442,6 +461,11 @@
   els.pause.addEventListener("click", function () { setPaused(!paused); });
   els.clear.addEventListener("click", function () {
     fetch("/api/clear", { method: "POST" }).then(function () { selected = null; });
+  });
+  els.search.addEventListener("input", function () {
+    query = els.search.value.trim().toLowerCase();
+    try { localStorage.setItem("nameSearch", els.search.value); } catch (e) { /* storage blocked */ }
+    if (lastState) render(lastState);
   });
   els.others.addEventListener("change", function () {
     try { localStorage.setItem("showOthers", els.others.checked ? "1" : "0"); } catch (e) { /* storage blocked */ }

@@ -10,6 +10,8 @@ manufacturer data with company ID 0x02FF. The 12 data bytes are, all BCD:
 Example: 27.3 C is `02 73`, 60.5 % is `06 05`. A field that is not available
 (sensor error, item not selected, RTC error) is 0xFF.
 status bits: 1 = DHT11 read OK, 2 = RTC readable, 8 = DHT11 failed, value is stale.
+Optional: set SUPABASE_URL and SUPABASE_KEY (see supabase_uploader.py) and every new packet is also
+sent to a Supabase table; --no-upload turns that off.
 Every packet with new content is stored in the `adv` table of the SQLite file
 shared with attcard_gui.exe. A local web page (ble/ui) shows the live data at
 http://127.0.0.1:<port>/ ; --demo feeds it labeled sample data instead of
@@ -25,6 +27,7 @@ import sqlite3
 import threading
 import time
 import webbrowser
+from datetime import datetime
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -352,7 +355,18 @@ def run_demo(registry: Registry, seconds: float) -> None:
         time.sleep(0.4)
 
 
-async def run_scan(registry: Registry, db_path: str, seconds: float) -> None:
+def supabase_row(name, rssi, decoded):
+    """One Supabase row (columns of the sensor_readings table) for a decoded board packet."""
+    t10, h10, time_text, date_text, status, seq = decoded
+    return {"device": name or "ATT",
+            "measured_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "rtc_time": time_text, "rtc_date": date_text,
+            "temp_c": None if t10 is None else t10 / 10,
+            "hum_pct": None if h10 is None else h10 / 10,
+            "rssi": rssi, "seq": seq, "status": status}
+
+
+async def run_scan(registry: Registry, db_path: str, seconds: float, uploader=None) -> None:
     from bleak import BleakScanner  # imported late so --demo works without it
 
     db = sqlite3.connect(db_path, check_same_thread=False)
@@ -375,6 +389,8 @@ async def run_scan(registry: Registry, db_path: str, seconds: float) -> None:
             " VALUES(?,?,?,?,?,?,?,?,?)",
             (time.strftime("%Y-%m-%d %H:%M:%S"), device.address, adv.rssi, t10, h10, t, d, seq, status))
         db.commit()
+        if uploader is not None:
+            uploader.add(supabase_row(name, adv.rssi, decoded))
         shown = " | ".join(x for x in (None if t10 is None else f"{t10 / 10:.1f} C",
                                        None if h10 is None else f"{h10 / 10:.1f} %", t, d) if x)
         print(f"{name} [{device.address}] {shown or 'no data'} | seq {seq} | RSSI {adv.rssi} dBm")
@@ -406,7 +422,25 @@ if __name__ == "__main__":
                         help="start the web page but do not open a browser")
     parser.add_argument("--demo", action="store_true",
                         help="show labeled sample data instead of scanning")
+    parser.add_argument("--no-upload", action="store_true",
+                        help="do not send to Supabase even if SUPABASE_URL and SUPABASE_KEY are set")
     args = parser.parse_args()
+
+    uploader = None
+    if args.demo:
+        if os.environ.get("SUPABASE_URL"):
+            print("Supabase: not used in --demo (sample data is never uploaded)")
+    elif not args.no_upload:
+        from supabase_uploader import SupabaseUploader
+        try:
+            uploader = SupabaseUploader.from_env()
+        except ValueError as exc:
+            print("Supabase: " + str(exc) + ". Upload is off.")
+        if uploader is None:
+            print("Supabase: off (set SUPABASE_URL and SUPABASE_KEY to send data)")
+        else:
+            uploader.start()
+            print(f"Supabase: sending new packets to table '{uploader.table}' at {uploader.host}")
 
     registry = Registry(demo=args.demo)
     if not args.no_ui:
@@ -423,7 +457,7 @@ if __name__ == "__main__":
             run_demo(registry, args.seconds)
         else:
             try:
-                asyncio.run(run_scan(registry, args.db, args.seconds))
+                asyncio.run(run_scan(registry, args.db, args.seconds, uploader))
             except ImportError:
                 registry.error = "Chưa cài bleak. Chạy: pip install bleak"
             except Exception as exc:  # Bluetooth off, adapter missing, permission
@@ -437,3 +471,6 @@ if __name__ == "__main__":
                         time.sleep(1)
     except KeyboardInterrupt:
         pass
+    if uploader is not None:
+        uploader.stop()
+        print(f"Supabase: sent {uploader.sent} rows, dropped {uploader.dropped}")

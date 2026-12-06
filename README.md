@@ -90,6 +90,26 @@ Mục "Phân tích dữ liệu đã lưu" đọc bảng `adv` qua `/api/history`
 
 Tham số: `--db <file>`, `--port <cổng>`, `--no-browser`, `--no-ui`, `--seconds <s>`, `--demo` (dữ liệu mẫu, không cần board).
 
+## Gửi dữ liệu BLE lên Supabase (tùy chọn)
+
+`ble/ble_scan.py` có thể gửi mỗi gói mới của board lên một bảng Supabase (qua REST, không cần cài thêm gói nào).
+
+1. Tạo project trên supabase.com, vào **SQL Editor**, dán và chạy `ble/supabase_schema.sql` (tạo bảng `sensor_readings`).
+2. Lấy **Project URL** và **anon public key** ở Project Settings, API. Chỉ dùng khóa `anon`, không dùng `service_role`.
+3. Đặt biến môi trường rồi chạy như bình thường:
+
+```
+export SUPABASE_URL="https://xxxx.supabase.co"
+export SUPABASE_KEY="<anon key>"
+.venv/bin/python ble/ble_scan.py
+```
+
+Không đặt hai biến này thì không gửi gì. `--no-upload` tắt gửi dù đã đặt biến. `--demo` không bao giờ gửi (dữ liệu mẫu).
+Không ghi khóa vào file trong repo (repo công khai). Mỗi gói mới thành một dòng: `device, measured_at, rtc_time, rtc_date,
+temp_c, hum_pct, rssi, seq, status`; nhiệt độ hoặc độ ẩm lỗi (byte 0xFF) được gửi là NULL, không phải 0.
+Gửi chạy nền, theo lô tối đa 50 dòng mỗi 2 giây; mất mạng thì giữ tối đa 1000 dòng và thử lại, dòng bị server từ chối (lỗi 4xx) thì bỏ.
+Kiểm thử bằng server giả, không cần mạng hay khóa thật: `python3 ble/test_supabase_uploader.py`.
+
 ## Cơ sở dữ liệu
 
 ```

@@ -3,3 +3,5 @@ sqlite/sqlite3.o
 *.db
 selftest.txt
 __pycache__/
+.venv/
+venv/
